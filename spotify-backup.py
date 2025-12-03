@@ -3,6 +3,7 @@
 import argparse
 import base64
 import codecs
+import csv
 import hashlib
 import http.client
 import http.server
@@ -191,22 +192,24 @@ class SpotifyAPI:
 
 def main():
 	# Parse arguments.
-	parser = argparse.ArgumentParser(description='Exports your Spotify playlists. By default, opens a browser window '
+	parser = argparse.ArgumentParser(description='Exports your Spotify playlists to a CSV file. By default, opens a browser window '
 	                                           + 'to authorize the Spotify Web API, but you can also manually specify'
 	                                           + ' an OAuth token with the --token option.')
 	parser.add_argument('--token', metavar='OAUTH_TOKEN', help='use a Spotify OAuth token (requires the '
 	                                                         + '`playlist-read-private` permission)')
 	parser.add_argument('--dump', default='playlists', choices=['liked,playlists', 'playlists,liked', 'playlists', 'liked'],
 	                    help='dump playlists or liked songs, or both (default: playlists)')
-	parser.add_argument('--format', default='txt', choices=['json', 'txt'], help='output format (default: txt)')
 	parser.add_argument('file', help='output filename', nargs='?')
 	args = parser.parse_args()
 	
 	# If they didn't give a filename, then just prompt them. (They probably just double-clicked.)
 	while not args.file:
-		args.file = input('Enter a file name (e.g. playlists.txt): ')
-		args.format = args.file.split('.')[-1]
+		args.file = input('Enter a file name (e.g. playlists.csv): ')
 	
+	# Ensure filename ends with .csv
+	if not args.file.lower().endswith('.csv'):
+		args.file += '.csv'
+
 	# Log into the Spotify API.
 	if args.token:
 		spotify = SpotifyAPI(args.token)
@@ -243,42 +246,46 @@ def main():
 	
 	# Write the file.
 	logging.info('Writing files...')
-	with open(args.file, 'w', encoding='utf-8') as f:
-		# JSON file.
-		if args.format == 'json':
-			json.dump({
-				'playlists': playlists,
-				'albums': liked_albums
-			}, f)
-		
-		# Tab-separated file.
-		else:
-			f.write('Playlists: \r\n\r\n')
-			for playlist in playlists:
-				f.write(playlist['name'] + '\r\n')
-				for track in playlist['tracks']:
-					if track['track'] is None:
-						continue
-					f.write('{name}\t{artists}\t{album}\t{uri}\t{release_date}\r\n'.format(
-						uri=track['track']['uri'],
-						name=track['track']['name'],
-						artists=', '.join([artist['name'] for artist in track['track']['artists']]),
-						album=track['track']['album']['name'],
-						release_date=track['track']['album']['release_date']
-					))
-				f.write('\r\n')
-			if len(liked_albums) > 0:
-				f.write('Liked Albums: \r\n\r\n')
-				for album in liked_albums:
-					uri = album['album']['uri']
-					name = album['album']['name']
-					artists = ', '.join([artist['name'] for artist in album['album']['artists']])
-					release_date = album['album']['release_date']
-					album = f'{artists} - {name}'
-
-					f.write(f'{name}\t{artists}\t-\t{uri}\t{release_date}\r\n')
-
+	write_csv(args.file, playlists, liked_albums)
 	logging.info('Wrote file: ' + args.file)
+
+
+def write_csv(filename, playlists, liked_albums):
+	with open(filename, 'w', newline='', encoding='utf-8') as f:
+		csv_writer = csv.writer(f)
+		csv_writer.writerow(['Playlist', 'Song Title', 'Artist(s)', 'Album', 'Spotify URI', 'Release Date'])
+
+		for playlist in playlists:
+			for track in playlist['tracks']:
+				if track['track'] is None:
+					continue
+
+				# Extract fields
+				playlist_name = playlist['name']
+				song_title = track['track']['name']
+				artists = ', '.join([artist['name'] for artist in track['track']['artists']])
+				album_name = track['track']['album']['name']
+				spotify_uri = track['track']['uri']
+				release_date = track['track']['album']['release_date']
+
+				csv_writer.writerow([playlist_name, song_title, artists, album_name, spotify_uri, release_date])
+
+		if len(liked_albums) > 0:
+			for album in liked_albums:
+				# Map album fields to match the CSV structure:
+				# Playlist -> 'Liked Albums'
+				# Song Title -> Album Name
+				# Artist(s) -> Album Artists
+				# Album -> '-' (placeholder)
+				# Spotify URI -> Album URI
+				# Release Date -> Release Date
+
+				uri = album['album']['uri']
+				name = album['album']['name']
+				artists = ', '.join([artist['name'] for artist in album['album']['artists']])
+				release_date = album['album']['release_date']
+
+				csv_writer.writerow(['Liked Albums', name, artists, '-', uri, release_date])
 
 if __name__ == '__main__':
 	main()
